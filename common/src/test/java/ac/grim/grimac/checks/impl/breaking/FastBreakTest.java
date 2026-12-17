@@ -92,6 +92,7 @@ class FastBreakTest {
         when(player.getClientVersion()).thenReturn(CLIENT);
         doCallRealMethod().when(player).getClientMiningBlockType(any());
         setPlayerField("lastTransactionSent", new AtomicInteger());
+        setPlayerField("lastTransactionReceived", new AtomicInteger());
         setPlayerField("pointThreeEstimator", new PointThreeEstimator(player));
         entities = new CompensatedEntities(player);
         tool = ItemStack.EMPTY;
@@ -164,6 +165,53 @@ class FastBreakTest {
         PacketReceiveEvent tick = mock(PacketReceiveEvent.class);
         when(tick.getPacketType()).thenReturn(PacketType.Play.Client.PLAYER_POSITION);
         return tick;
+    }
+
+    private PacketReceiveEvent clientTickEnd() {
+        PacketReceiveEvent tick = mock(PacketReceiveEvent.class);
+        when(tick.getPacketType()).thenReturn(PacketType.Play.Client.CLIENT_TICK_END);
+        return tick;
+    }
+
+    // DropMC #143: 1.21.2+ clients are timed in CLIENT_TICK_END packets, so a legit finish that
+    // arrives early by wall clock (network jitter) adds nothing to the balance.
+    @Test
+    void endTickClientFinishingOnItsLastTickAddsNoBalance() throws ReflectiveOperationException {
+        when(player.supportsEndTick()).thenReturn(true);
+        FastBreak check = spy(newCheck());
+        check.setEnabled(true);
+        doReturn(true).when(check).flag(any(Verbose.Writer.class));
+        WrappedBlockState dirt = WrappedBlockState.getDefaultState(CLIENT, StateTypes.DIRT);
+
+        check.onBlockBreak(event(dirt, DiggingAction.START_DIGGING));
+        int ticks = (int) Math.ceil(1 / check.maximumBlockDamage);
+        assertTrue(ticks > 2);
+        PacketReceiveEvent tickEnd = clientTickEnd();
+        for (int i = 0; i < ticks - 1; i++) check.onPacketReceive(tickEnd);
+        // No real time passed: the wall-clock model would add most of the predicted time here.
+        BlockBreak finish = event(dirt, DiggingAction.FINISHED_DIGGING);
+        check.onBlockBreak(finish);
+
+        assertFalse(finish.isCancelled());
+        assertEquals(0.0, check.blockBreakBalance);
+        verify(check, never()).flag(any(Verbose.Writer.class));
+    }
+
+    @Test
+    void endTickClientFinishingWithoutTheTicksIsFlagged() throws ReflectiveOperationException {
+        when(player.supportsEndTick()).thenReturn(true);
+        FastBreak check = spy(newCheck());
+        check.setEnabled(true);
+        doReturn(true).when(check).flag(any(Verbose.Writer.class));
+        WrappedBlockState stone = WrappedBlockState.getDefaultState(CLIENT, StateTypes.STONE);
+
+        check.onBlockBreak(event(stone, DiggingAction.START_DIGGING));
+        check.onPacketReceive(clientTickEnd());
+        BlockBreak finish = event(stone, DiggingAction.FINISHED_DIGGING);
+        check.onBlockBreak(finish);
+
+        assertTrue(finish.isCancelled());
+        verify(check).flag(any(Verbose.Writer.class));
     }
 
     @Test
