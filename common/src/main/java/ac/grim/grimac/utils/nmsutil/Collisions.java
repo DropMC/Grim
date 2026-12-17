@@ -146,7 +146,7 @@ public final class Collisions {
                         Vector3dm vec3d2 = collideBoundingBoxLegacy(new Vector3dm(desiredX, stepHeight, desiredZ), startingOffsetBox, stepCollisions, order);
                         if (getHorizontalDistanceSqr(vec3d2) > getHorizontalDistanceSqr(collisionResult)) {
                             final double d = player.boundingBox.minY - startingOffsetBox.minY;
-                            collisionResult = vec3d2.add(new Vector3dm(0.0, -d, 0.0));
+                            collisionResult = vec3d2.add(0.0, -d, 0.0);
                             break;
                         }
                     }
@@ -383,17 +383,13 @@ public final class Collisions {
     }
 
     public static Vector3dm maybeBackOffFromEdge(Vector3dm vec3, GrimPlayer player, boolean overrideVersion) {
-        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
-            return maybeBackOffFromEdgeModern(vec3, player);
-        }
-
         if (!player.isFlying && player.isSneaking && isAboveGround(player)) {
             double x = vec3.getX();
             double z = vec3.getZ();
 
             double maxStepDown = overrideVersion || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_11) ? -player.getMaxUpStep() : -1 + COLLISION_EPSILON;
 
-            while (x != 0.0 && isEmpty(player, player.boundingBox.copy().offset(x, maxStepDown, 0.0))) {
+            while (x != 0.0 && canFallAtLeast(player, x, 0.0, -maxStepDown)) {
                 if (x < 0.05D && x >= -0.05D) {
                     x = 0.0D;
                 } else if (x > 0.0D) {
@@ -402,7 +398,7 @@ public final class Collisions {
                     x += 0.05D;
                 }
             }
-            while (z != 0.0 && isEmpty(player, player.boundingBox.copy().offset(0.0, maxStepDown, z))) {
+            while (z != 0.0 && canFallAtLeast(player, 0.0, z, -maxStepDown)) {
                 if (z < 0.05D && z >= -0.05D) {
                     z = 0.0D;
                 } else if (z > 0.0D) {
@@ -411,7 +407,7 @@ public final class Collisions {
                     z += 0.05D;
                 }
             }
-            while (x != 0.0 && z != 0.0 && isEmpty(player, player.boundingBox.copy().offset(x, maxStepDown, z))) {
+            while (x != 0.0 && z != 0.0 && canFallAtLeast(player, x, z, -maxStepDown)) {
                 if (x < 0.05D && x >= -0.05D) {
                     x = 0.0D;
                 } else if (x > 0.0D) {
@@ -434,55 +430,6 @@ public final class Collisions {
         return vec3;
     }
 
-    // 1.21.2 rewrote the edge back-off: instead of moving the whole bounding box down by the step height,
-    // it probes only a thin slab under the player's feet (Player#canFallAtLeast). Probing the whole box
-    // also hits blocks beside the player's body, such as the next stair or slab, so the old check
-    // concluded the player could not fall, missed the edge stop and falsed Simulation when sneaking
-    // down stairs and slabs.
-    private static Vector3dm maybeBackOffFromEdgeModern(Vector3dm vec3, GrimPlayer player) {
-        double stepHeight = player.getMaxUpStep();
-        if (player.isFlying || vec3.getY() > 0.0 || !player.isSneaking || !isAboveGround(player)) {
-            return vec3;
-        }
-
-        double x = vec3.getX();
-        double z = vec3.getZ();
-        double stepX = Math.signum(x) * 0.05;
-        double stepZ = Math.signum(z) * 0.05;
-
-        while (x != 0.0 && canFallAtLeast(player, x, 0.0, stepHeight)) {
-            if (Math.abs(x) <= 0.05) {
-                x = 0.0;
-                break;
-            }
-            x -= stepX;
-        }
-
-        while (z != 0.0 && canFallAtLeast(player, 0.0, z, stepHeight)) {
-            if (Math.abs(z) <= 0.05) {
-                z = 0.0;
-                break;
-            }
-            z -= stepZ;
-        }
-
-        while (x != 0.0 && z != 0.0 && canFallAtLeast(player, x, z, stepHeight)) {
-            if (Math.abs(x) <= 0.05) {
-                x = 0.0;
-            } else {
-                x -= stepX;
-            }
-
-            if (Math.abs(z) <= 0.05) {
-                z = 0.0;
-            } else {
-                z -= stepZ;
-            }
-        }
-
-        return new Vector3dm(x, vec3.getY(), z);
-    }
-
     // Whether a drop of at least LEDGE_DEPTH (a slab, a stair step or a real edge) sits within LEDGE_REACH
     // of the player's feet in any horizontal direction.
     public static boolean isNearLedge(GrimPlayer player) {
@@ -498,22 +445,26 @@ public final class Collisions {
     private static final double LEDGE_DEPTH = 0.25;
     private static final double[][] LEDGE_DIRECTIONS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
-    private static boolean canFallAtLeast(GrimPlayer player, double x, double z, double distance) {
-        SimpleCollisionBox box = player.boundingBox;
-        return isEmpty(player, new SimpleCollisionBox(
-                box.minX + 1.0E-7 + x, box.minY - distance - 1.0E-7, box.minZ + 1.0E-7 + z,
-                box.maxX - 1.0E-7 + x, box.minY, box.maxZ - 1.0E-7 + z));
-    }
-
     public static boolean isAboveGround(GrimPlayer player) {
-        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
-            double stepHeight = player.getMaxUpStep();
-            return player.lastOnGround || (player.fallDistance < stepHeight && !canFallAtLeast(player, 0.0, 0.0, stepHeight - player.fallDistance));
-        }
-
         // https://bugs.mojang.com/browse/MC-2404
         return player.lastOnGround || (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_16_2) && (player.fallDistance < player.getMaxUpStep() &&
-                !isEmpty(player, player.boundingBox.copy().offset(0.0, player.fallDistance - player.getMaxUpStep(), 0.0))));
+                !canFallAtLeast(player, 0.0, 0.0, player.getMaxUpStep() - player.fallDistance)));
+    }
+
+    // Whether a sneaking player has nothing to stand on within this height, this far from where it is
+    private static boolean canFallAtLeast(GrimPlayer player, double x, double z, double height) {
+        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_20_5)) {
+            // 1.20.5+ only looks at the space under the feet (Player#canFallAtLeast), so a wall next to the
+            // player is not ground. In from the sides and the top because isEmpty counts touching as colliding
+            // (1.21.5+ moves the sides in by the same 1.0E-7 itself)
+            SimpleCollisionBox box = player.boundingBox;
+            double below = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_5) ? COLLISION_EPSILON : (double) 1.0E-5F;
+            return isEmpty(player, new SimpleCollisionBox(
+                    box.minX + COLLISION_EPSILON + x, box.minY - height - below, box.minZ + COLLISION_EPSILON + z,
+                    box.maxX - COLLISION_EPSILON + x, box.minY - COLLISION_EPSILON, box.maxZ - COLLISION_EPSILON + z, false));
+        }
+
+        return isEmpty(player, player.boundingBox.copy().offset(x, -height, z));
     }
 
     public static void handleInsideBlocks(GrimPlayer player) {
@@ -665,7 +616,13 @@ public final class Collisions {
             }
         }
 
+        player.touchedWaterWhileMoving = false;
         Collisions.resolveBlockEffects(player, player.finalMovementsThisTick);
+
+        // 26.4 scales the fall distance by the fluids it is in, and clears it if it moved through water
+        if (clientVersion.isNewerThanOrEquals(ClientVersion.V_26_4)) {
+            player.fallDistance *= player.touchedWaterWhileMoving ? 0.0F : player.fluidInteraction.getFallDistanceMultiplier();
+        }
 
         if (player.stuckSpeedMultiplier.getX() < 0.9) {
             // Reset fall distance if stuck in block

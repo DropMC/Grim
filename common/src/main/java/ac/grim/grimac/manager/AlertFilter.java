@@ -2,11 +2,8 @@ package ac.grim.grimac.manager;
 
 import ac.grim.grimac.GrimAPI;
 import ac.grim.grimac.api.storage.DataStore;
-import ac.grim.grimac.api.storage.category.Categories;
-import ac.grim.grimac.api.storage.model.SettingRecord;
+import ac.grim.grimac.api.storage.category.BuiltinStores;
 import ac.grim.grimac.api.storage.model.SettingScope;
-import ac.grim.grimac.api.storage.query.Page;
-import ac.grim.grimac.api.storage.query.Queries;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -129,9 +126,9 @@ public final class AlertFilter {
     }
 
     private static CompletableFuture<@Nullable String> read(DataStore store, UUID viewer, String key) {
-        return store.query(Categories.SETTING, new Queries.GetSetting(SettingScope.PLAYER, viewer.toString(), key))
+        return store.execute(BuiltinStores.SETTINGS.get(SettingScope.PLAYER, viewer.toString(), key))
                 .toCompletableFuture()
-                .handle((page, error) -> error == null ? text(page) : null);
+                .handle((value, error) -> error == null ? text(value.orElse(null)) : null);
     }
 
     private static void persist(UUID viewer, String key, String value) {
@@ -140,7 +137,7 @@ public final class AlertFilter {
             return;
         }
         long now = System.currentTimeMillis();
-        store.submit(Categories.SETTING, e -> e
+        store.submit(BuiltinStores.SETTINGS, e -> e
                 .scope(SettingScope.PLAYER)
                 .scopeKey(viewer.toString())
                 .key(key)
@@ -148,11 +145,7 @@ public final class AlertFilter {
                 .updatedEpochMs(now));
     }
 
-    private static @Nullable String text(@Nullable Page<SettingRecord> page) {
-        if (page == null || page.items().isEmpty()) {
-            return null;
-        }
-        byte[] value = page.items().get(0).value();
+    private static @Nullable String text(byte @Nullable [] value) {
         return value == null || value.length == 0 ? null : new String(value, StandardCharsets.UTF_8);
     }
 
